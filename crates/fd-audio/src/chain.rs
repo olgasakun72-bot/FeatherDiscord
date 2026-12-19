@@ -118,6 +118,13 @@ mod tests {
     fn denoise_is_fast_enough_for_realtime() {
         // 10 секунд звука должны обрабатываться заметно быстрее, чем за 10 секунд,
         // иначе в голосовом канале будут щелчки и отставание.
+        //
+        // Бюджет проверяется только в release: в debug RNNoise в десятки раз
+        // медленнее, и тест мерил бы скорость сборки, а не скорость кода.
+        if cfg!(debug_assertions) {
+            return;
+        }
+
         let mut chain = VoiceChain::new();
         let mut rng = test_signal::Lcg::new(99);
         let mut input = vec![0.0f32; 480];

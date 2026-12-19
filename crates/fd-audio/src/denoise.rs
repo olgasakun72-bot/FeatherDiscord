@@ -48,8 +48,10 @@ impl NoiseSuppressor {
             return probability;
         }
 
+        // Клампим: RNNoise на синтезе может чуть выйти за диапазон, а Opus
+        // и микшер ожидают нормализованный сигнал.
         for (dst, src) in output.iter_mut().zip(self.output.iter().copied()) {
-            *dst = src / SCALE;
+            *dst = (src / SCALE).clamp(-1.0, 1.0);
         }
 
         probability
