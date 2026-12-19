@@ -1,0 +1,39 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/fd-app",
+    "crates/fd-gateway",
+    "crates/fd-model",
+    "crates/fd-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/olgasakun72-bot/FeatherDiscord"
+
+[workspace.dependencies]
+fd-gateway = { path = "crates/fd-gateway" }
+fd-model = { path = "crates/fd-model" }
+fd-ui = { path = "crates/fd-ui" }
+
+# GPUI — тот же UI-стек, что у Discord Phoenix: рисование через GPU, без Chromium.
+# API pre-1.0, версию держим ровно одну и обновляем вместе с gpui_platform.
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit", "wayland", "x11"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Демо-сборка не должна быть неиграбельно медленной: зависимости оптимизируем,
+# свой код — нет (быстрая инкрементальная сборка).
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
