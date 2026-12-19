@@ -7,6 +7,7 @@ UI-стек, что у Discord Phoenix): GPU-отрисовка, без Chromium
 - План и архитектура: [docs/PLAN.md](docs/PLAN.md)
 - Что сделано в M0: [docs/M0.md](docs/M0.md)
 - Транспорт, прокси и работа из-под блокировок: [docs/NETWORK.md](docs/NETWORK.md)
+- Голос: щуп и план аудио-стека: [docs/VOICE.md](docs/VOICE.md)
 
 ## Быстрый старт
 
@@ -25,7 +26,7 @@ cargo run -p fd-app
 | M1 | gateway, REST, SQLite-кэш, логин | ⬜ |
 | M2 | нормальный ввод (IME), markdown, вложения, уведомления | ⬜ |
 | M3 | плагины (WASM) + 3 демо-плагина | ⬜ |
-| M4 | голос + DAVE E2EE | ⬜ |
+| M4 | голос + DAVE E2EE | 🔬 V1: щуп `fd-voice-probe` |
 | T1 | транспорт: SOCKS5/HTTP, DoH, split tunneling, диагностика | ⬜ |
 | T2 | авто-выбор пути (прямо ↔ релей) и статус в UI | ⬜ |
 
