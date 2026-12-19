@@ -83,15 +83,15 @@ fn run() -> Result<()> {
     println!("{}", "─".repeat(64));
     println!(
         "микрофон   {} · {} Гц · {} кан. · {:?}",
-        input.name().unwrap_or_else(|_| "?".into()),
-        input_supported.sample_rate().0,
+        device_name(&input),
+        input_supported.sample_rate(),
         input_supported.channels(),
         input_supported.sample_format()
     );
     println!(
         "наушники   {} · {} Гц · {} кан. · {:?}",
-        output.name().unwrap_or_else(|_| "?".into()),
-        output_supported.sample_rate().0,
+        device_name(&output),
+        output_supported.sample_rate(),
         output_supported.channels(),
         output_supported.sample_format()
     );
@@ -153,6 +153,14 @@ fn run() -> Result<()> {
     Ok(())
 }
 
+/// cpal 0.18 отдаёт не имя, а описание устройства.
+fn device_name(device: &cpal::Device) -> String {
+    device
+        .description()
+        .map(|description| description.name().to_string())
+        .unwrap_or_else(|_| "?".to_string())
+}
+
 fn build_input(
     device: &cpal::Device,
     supported: &SupportedStreamConfig,
@@ -165,7 +173,7 @@ fn build_input(
     let channels = config.channels as usize;
 
     let mut chain = VoiceChain::with_options(suppress, gain, Default::default());
-    let mut resampler = LinearResampler::new(config.sample_rate.0, SAMPLE_RATE);
+    let mut resampler = LinearResampler::new(config.sample_rate, SAMPLE_RATE);
     let mut mono: Vec<f32> = Vec::with_capacity(4096);
     let mut pending: Vec<f32> = Vec::with_capacity(FRAME_SIZE * 4);
     let mut frame = vec![0.0f32; FRAME_SIZE];
@@ -213,7 +221,7 @@ fn build_output(
 ) -> Result<cpal::Stream> {
     let config: StreamConfig = supported.config();
     let channels = config.channels as usize;
-    let mut resampler = LinearResampler::new(SAMPLE_RATE, config.sample_rate.0);
+    let mut resampler = LinearResampler::new(SAMPLE_RATE, config.sample_rate);
     let mut mono: Vec<f32> = Vec::with_capacity(8192);
 
     let on_error = move |error: cpal::Error| {
