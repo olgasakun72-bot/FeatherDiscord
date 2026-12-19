@@ -1,0 +1,16 @@
+[package]
+name = "fd-noise-monitor"
+description = "Монитор микрофона: слышно, как работает шумодав FeatherDiscord"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "fd-noise-monitor"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+cpal = { workspace = true }
+fd-audio = { workspace = true }

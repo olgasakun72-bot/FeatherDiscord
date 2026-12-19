@@ -2,8 +2,10 @@
 resolver = "2"
 members = [
     "crates/fd-app",
+    "crates/fd-audio",
     "crates/fd-gateway",
     "crates/fd-model",
+    "crates/fd-noise-monitor",
     "crates/fd-ui",
     "crates/fd-voice-probe",
 ]
@@ -15,11 +17,14 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/olgasakun72-bot/FeatherDiscord"
 
 [workspace.dependencies]
+fd-audio = { path = "crates/fd-audio" }
 fd-gateway = { path = "crates/fd-gateway" }
 fd-model = { path = "crates/fd-model" }
 fd-ui = { path = "crates/fd-ui" }
 
 anyhow = "1"
+# cpal — единственный слой, который знает про ALSA/WASAPI/CoreAudio.
+cpal = "0.18"
 futures-util = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
 # rustls, а не native-tls: не нужен libssl ни на CI, ни у пользователя.
