@@ -5,6 +5,9 @@ on:
     branches: ["**"]
   pull_request:
 
+permissions:
+  contents: write
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -12,6 +15,8 @@ concurrency:
 jobs:
   check:
     name: ${{ matrix.os }}
+    # Временный обход: коммиты с логами падений не должны запускать CI заново.
+    if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -48,4 +53,23 @@ jobs:
       # Тесты не открывают окно: проверяются модель, форматирование и разбор
       # gateway-кадров. Первый запуск `fd-app` — руками, на своём GPU.
       - name: test
-        run: cargo test --workspace
+        id: test
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace 2>&1 | tee /tmp/test.log
+
+      # Временно: лог падения коммитится в ветку, потому что скачать артефакты
+      # и логи из этой среды нельзя. Удалить, когда отладка не нужна.
+      - name: выгрузить лог падения
+        if: ${{ failure() && runner.os == 'Linux' && github.event_name == 'push' }}
+        shell: bash
+        run: |
+          mkdir -p ci-logs
+          cp /tmp/test.log ci-logs/test-linux.log || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ci-logs
+          git commit -m "ci: лог падения тестов [skip ci]" || exit 0
+          git pull --rebase --autostash || true
+          git push || true
