@@ -5,6 +5,7 @@ members = [
     "crates/fd-gateway",
     "crates/fd-model",
     "crates/fd-ui",
+    "crates/fd-voice-probe",
 ]
 
 [workspace.package]
@@ -17,6 +18,16 @@ repository = "https://github.com/olgasakun72-bot/FeatherDiscord"
 fd-gateway = { path = "crates/fd-gateway" }
 fd-model = { path = "crates/fd-model" }
 fd-ui = { path = "crates/fd-ui" }
+
+anyhow = "1"
+futures-util = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
+# rustls, а не native-tls: не нужен libssl ни на CI, ни у пользователя.
+tokio-tungstenite = { version = "0.30", default-features = false, features = [
+    "connect",
+    "handshake",
+    "rustls-tls-webpki-roots",
+] }
 
 # GPUI — тот же UI-стек, что у Discord Phoenix: рисование через GPU, без Chromium.
 # API pre-1.0, версию держим ровно одну и обновляем вместе с gpui_platform.
