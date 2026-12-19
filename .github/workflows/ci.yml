@@ -59,17 +59,17 @@ jobs:
           set -o pipefail
           cargo test --workspace 2>&1 | tee /tmp/test.log
 
-      # Временно: лог падения коммитится в ветку, потому что скачать артефакты
-      # и логи из этой среды нельзя. Удалить, когда отладка не нужна.
+      # Логи Actions из этой среды скачать нельзя, поэтому хвост вывода тестов
+      # уходит в аннотации — их видно через API. Удалить после отладки.
       - name: выгрузить лог падения
-        if: ${{ failure() && runner.os == 'Linux' && github.event_name == 'push' }}
+        if: ${{ failure() && runner.os == 'Linux' }}
         shell: bash
         run: |
-          mkdir -p ci-logs
-          cp /tmp/test.log ci-logs/test-linux.log || true
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ci-logs
-          git commit -m "ci: лог падения тестов [skip ci]" || exit 0
-          git pull --rebase --autostash || true
-          git push || true
+          if [ -f /tmp/test.log ]; then
+            tail -n 40 /tmp/test.log | sed 's/%/%25/g; s/\r//g' | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          else
+            echo "::error::/tmp/test.log не создан — тесты не запускались"
+          fi
+
