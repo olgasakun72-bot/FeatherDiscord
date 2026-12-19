@@ -1,0 +1,50 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Системные зависимости GPUI (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libfontconfig-dev \
+            libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1
+
+      - uses: Swatinem/rust-cache@v2
+
+      # fmt и clippy держим без блокировки: первый коммит M0 написан руками,
+      # и падать из-за отступов в первый же день смысла нет.
+      - name: fmt
+        continue-on-error: true
+        run: cargo fmt --all -- --check
+
+      - name: clippy
+        continue-on-error: true
+        run: cargo clippy --workspace --all-targets
+
+      # Тесты не открывают окно: проверяются модель, форматирование и разбор
+      # gateway-кадров. Первый запуск `fd-app` — руками, на своём GPU.
+      - name: test
+        run: cargo test --workspace

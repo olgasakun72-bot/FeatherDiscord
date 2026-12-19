@@ -1,0 +1,11 @@
+[package]
+name = "fd-ui"
+description = "Виджеты и тема FeatherDiscord на GPUI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+fd-model = { workspace = true }
+gpui = { workspace = true }
