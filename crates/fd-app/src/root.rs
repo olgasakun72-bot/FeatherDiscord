@@ -890,15 +890,23 @@ impl Root {
             .into_any()
     }
 
-    /// Пустая лента: подсказка, а если бота ещё не позвали на сервер — кнопка,
-    /// которая это исправляет. Ссылка собрана из токена, искать ничего не надо.
+    /// Пустая лента: подсказка, кнопка приглашения или причина отказа —
+    /// в зависимости от того, что случилось.
     fn render_empty_feed(
         &mut self,
         channel: Option<Channel>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let online = self.network.is_some();
-        let invite = if online && self.guilds.is_empty() {
+        let empty = self.guilds.is_empty();
+
+        // Сеть отчиталась об ошибке: чаще всего это отозванный токен.
+        let failure = if online && empty && self.status.starts_with("сеть:") {
+            Some(self.status.clone())
+        } else {
+            None
+        };
+        let invite = if online && empty && failure.is_none() {
             self.invite.clone()
         } else {
             None
@@ -906,44 +914,60 @@ impl Root {
 
         let mut panel = div().max_w(px(460.)).flex().flex_col().gap(px(10.));
 
-        match invite {
-            Some(url) => {
-                panel = panel
-                    .child(screens::title("Бот пока не на серверах"))
-                    .child(screens::body(
-                        "Пусто, потому что бота не пригласили ни на один сервер. Кнопка ниже открывает приглашение с нужными правами — сервер появится в списке сам, перезапускать ничего не нужно.",
-                    ))
-                    .child(
-                        div().w(px(300.)).child(
-                            screens::primary("Добавить бота на сервер")
-                                .id("invite-bot")
-                                .on_click(cx.listener(
-                                    move |_this, _: &ClickEvent, _window, cx| {
-                                        cx.open_url(&url);
-                                    },
-                                )),
-                        ),
-                    )
-                    .child(
-                        screens::link("Инструкция целиком")
-                            .id("invite-doc")
-                            .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
-                                cx.open_url(
-                                    "https://github.com/olgasakun72-bot/FeatherDiscord/blob/main/docs/ACCOUNT.md",
-                                );
+        if let Some(error) = failure {
+            panel = panel
+                .child(screens::title("Discord не пускает"))
+                .child(screens::error(&error))
+                .child(screens::body(
+                    "Токен мог быть отозван (Reset Token) или скопирован не целиком. Возьмите новый и войдите заново — файл со старым перезапишется.",
+                ))
+                .child(
+                    div().w(px(300.)).child(
+                        screens::primary("Сменить токен")
+                            .id("empty-retoken")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.token_draft.clear();
+                                this.login_error = None;
+                                this.editing = true;
+                                this.screen = Screen::Login;
+                                window.focus(&this.token_focus, cx);
+                                cx.notify();
                             })),
-                    );
-            }
-            None => {
-                panel = panel.child(
-                    div()
-                        .text_sm()
-                        .line_height(px(20.))
-                        .text_color(rgb(theme::MUTED))
-                        .whitespace_normal()
-                        .child(empty_hint(online, channel.as_ref())),
+                    ),
                 );
-            }
+        } else if let Some(url) = invite {
+            panel = panel
+                .child(screens::title("Бот пока не на серверах"))
+                .child(screens::body(
+                    "Пусто, потому что бота не пригласили ни на один сервер. Кнопка ниже открывает приглашение с нужными правами — сервер появится в списке сам, перезапускать ничего не нужно.",
+                ))
+                .child(
+                    div().w(px(300.)).child(
+                        screens::primary("Добавить бота на сервер")
+                            .id("invite-bot")
+                            .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                                cx.open_url(&url);
+                            })),
+                    ),
+                )
+                .child(
+                    screens::link("Инструкция целиком")
+                        .id("invite-doc")
+                        .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
+                            cx.open_url(
+                                "https://github.com/olgasakun72-bot/FeatherDiscord/blob/main/docs/ACCOUNT.md",
+                            );
+                        })),
+                );
+        } else {
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .line_height(px(20.))
+                    .text_color(rgb(theme::MUTED))
+                    .whitespace_normal()
+                    .child(empty_hint(online, channel.as_ref())),
+            );
         }
 
         div()
