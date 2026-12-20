@@ -227,15 +227,31 @@ impl Root {
                     eprintln!("токен не сохранён: {error:#}");
                 }
                 self.me = user;
-                self.account = "файл конфигурации".to_string();
                 self.token_draft.clear();
                 self.login_error = None;
-                self.screen = Screen::Main;
+
+                // Демо-данные больше не нужны: сейчас приедут настоящие серверы.
+                self.guilds.clear();
+                self.guild_ix = 0;
+                self.channel_ix = 0;
+                self.set_messages(Vec::new());
+
                 self.status = "подключаюсь к Discord…".to_string();
                 self.network = Backend::start();
-                if self.network.is_none() {
-                    self.status = "не удалось запустить сеть".to_string();
-                    self.screen = Screen::Login;
+
+                match self.network.as_ref() {
+                    Some(backend) => {
+                        self.account = backend.account.clone();
+                        self.screen = Screen::Main;
+                    }
+                    None => {
+                        self.status = "сеть не запустилась".to_string();
+                        self.login_error = Some(
+                            "токен сохранён, но сеть не запустилась — перезапустите клиент"
+                                .to_string(),
+                        );
+                        self.screen = Screen::Login;
+                    }
                 }
             }
             Err(error) => {
