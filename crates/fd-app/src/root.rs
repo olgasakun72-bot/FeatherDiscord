@@ -16,8 +16,8 @@ use fd_discord::{Backend, Command, Event};
 use fd_model::{Channel, ChannelKind, Delivery, Guild, Id, Message, User, demo};
 use fd_ui::{fonts, theme, widgets};
 use gpui::{
-    AnyElement, ClickEvent, FocusHandle, KeyDownEvent, ListAlignment, ListState, Window, div, list,
-    prelude::*, px, rgb,
+    AnyElement, ClickEvent, FocusHandle, KeyDownEvent, ListAlignment, ListState, SharedString,
+    Window, div, list, prelude::*, px, rgb,
 };
 
 /// Сколько сообщений просим у REST за один раз.
@@ -32,12 +32,21 @@ pub struct Root {
     channel_ix: usize,
     /// `Rc`, чтобы кадр не копировал ленту: список забирает её по ссылке.
     messages: Rc<Vec<Message>>,
+    /// Строки ленты: сообщения и разделители дат.
+    rows: Rc<Vec<FeedRow>>,
     list_state: ListState,
     composer: String,
     composer_focus: FocusHandle,
     me: User,
     status: String,
     network: Option<Backend>,
+}
+
+/// Строка ленты: сообщение или разделитель дня.
+#[derive(Clone)]
+enum FeedRow {
+    Divider(SharedString),
+    Message(usize),
 }
 
 impl Root {
@@ -129,9 +138,7 @@ impl Root {
                 messages,
             } => {
                 if self.current_channel_id() == Some(channel_id) {
-                    self.messages = Rc::new(messages);
-                    self.list_state.reset(self.messages.len());
-                    self.list_state.scroll_to_end();
+                    self.set_messages(messages);
                 }
             }
             Event::Sent(message) => self.confirm_sent(message),
@@ -215,8 +222,7 @@ impl Root {
         }
 
         if self.network.is_some() {
-            self.messages = Rc::new(Vec::new());
-            self.list_state.reset(0);
+            self.set_messages(Vec::new());
             self.status = "загружаю историю…".to_string();
         } else {
             self.open_demo_channel();
@@ -226,9 +232,7 @@ impl Root {
     fn open_demo_channel(&mut self) {
         let channel_id = self.current_channel_id().unwrap_or_default();
         let count = 200 + (self.guild_ix * 37 + self.channel_ix * 11) % 300;
-        self.messages = Rc::new(demo::messages(channel_id, count));
-        self.list_state.reset(self.messages.len());
-        self.list_state.scroll_to_end();
+        self.set_messages(demo::messages(channel_id, count));
     }
 
     fn push_live(&mut self, message: Message) {
@@ -237,8 +241,7 @@ impl Root {
                 return;
             }
             Rc::make_mut(&mut self.messages).push(message);
-            self.list_state.reset(self.messages.len());
-            self.list_state.scroll_to_end();
+            self.rebuild_rows();
             return;
         }
 
@@ -271,9 +274,7 @@ impl Root {
             None => messages.push(message),
         }
 
-        let count = messages.len();
-        self.list_state.reset(count);
-        self.list_state.scroll_to_end();
+        self.rebuild_rows();
     }
 
     fn mark_failed(&mut self, channel_id: Id, content: &str) {
@@ -308,8 +309,7 @@ impl Root {
             delivery: Delivery::Pending,
         });
 
-        self.list_state.reset(self.messages.len());
-        self.list_state.scroll_to_end();
+        self.rebuild_rows();
         self.composer.clear();
 
         if let Some(network) = self.network.as_ref() {
@@ -520,9 +520,10 @@ impl Root {
         let member_count = self.members().len();
 
         let messages = self.messages.clone();
+        let rows = self.rows.clone();
         let list_state = self.list_state.clone();
 
-        let feed: AnyElement = if messages.is_empty() {
+        let feed: AnyElement = if rows.is_empty() {
             div()
                 .flex_1()
                 .flex()
@@ -537,9 +538,19 @@ impl Root {
                 )
                 .into_any()
         } else {
-            list(list_state, move |index, _window, _cx| {
-                let grouped = fd_model::is_grouped(&messages, index);
-                widgets::message_row(&messages[index], grouped)
+            list(list_state, move |index, _window, _cx| match rows.get(index) {
+                Some(FeedRow::Divider(label)) => widgets::date_divider(label),
+                Some(FeedRow::Message(message_index)) => {
+                    // Дата разрывает группировку: первое сообщение дня
+                    // рисуется с аватаром, как в Discord.
+                    let after_divider =
+                        matches!(rows.get(index.wrapping_sub(1)), Some(FeedRow::Divider(_)));
+                    let grouped = *message_index > 0
+                        && !after_divider
+                        && fd_model::is_grouped(&messages, *message_index);
+                    widgets::message_row(&messages[*message_index], grouped)
+                }
+                None => div().into_any(),
             })
             .flex_1()
             .into_any()
@@ -614,6 +625,33 @@ impl Root {
             .child(feed)
             .child(self.render_composer(cx))
             .into_any()
+    }
+
+    fn set_messages(&mut self, messages: Vec<Message>) {
+        self.messages = Rc::new(messages);
+        self.rebuild_rows();
+    }
+
+    /// Пересобирает строки ленты: перед первым сообщением каждого дня —
+    /// разделитель с датой, как в Discord.
+    fn rebuild_rows(&mut self) {
+        let mut rows = Vec::with_capacity(self.messages.len() + 4);
+        let mut last_day: Option<i64> = None;
+
+        for (index, message) in self.messages.iter().enumerate() {
+            let day = message.sent_at.div_euclid(86_400_000);
+            if last_day != Some(day) {
+                rows.push(FeedRow::Divider(
+                    widgets::date_label(message.sent_at).into(),
+                ));
+                last_day = Some(day);
+            }
+            rows.push(FeedRow::Message(index));
+        }
+
+        self.rows = Rc::new(rows);
+        self.list_state.reset(self.rows.len());
+        self.list_state.scroll_to_end();
     }
 
     /// Список участников строится из авторов ленты и себя: отдельного

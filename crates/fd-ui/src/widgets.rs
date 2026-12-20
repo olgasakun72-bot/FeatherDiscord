@@ -368,6 +368,67 @@ pub fn message_row(message: &Message, grouped: bool) -> AnyElement {
     row.child(body).into_any()
 }
 
+/// Разделитель дня в ленте: тонкая линия, подпись, линия.
+pub fn date_divider(label: &str) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px_4()
+        .pt(px(24.))
+        .pb(px(8.))
+        .child(div().flex_1().h(px(1.)).bg(rgb(theme::ACTIVE)))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(theme::MUTED))
+                .child(label.to_string()),
+        )
+        .child(div().flex_1().h(px(1.)).bg(rgb(theme::ACTIVE)))
+        .into_any()
+}
+
+/// «19 декабря 2026 г.» — так дата выглядит в Discord на русском.
+pub fn date_label(sent_at: i64) -> String {
+    let (year, month, day) = civil_from_days(sent_at.div_euclid(86_400_000));
+    let month_name = match month {
+        1 => "января",
+        2 => "февраля",
+        3 => "марта",
+        4 => "апреля",
+        5 => "мая",
+        6 => "июня",
+        7 => "июля",
+        8 => "августа",
+        9 => "сентября",
+        10 => "октября",
+        11 => "ноября",
+        _ => "декабря",
+    };
+    format!("{day} {month_name} {year} г.")
+}
+
+/// Обратный к `days_from_civil`: дни с 1970-01-01 → дата.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let days = days + 719_468;
+    let era = if days >= 0 { days } else { days - 146_096 } / 146_097;
+    let day_of_era = days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = (day_of_year - (153 * month_prime + 2) / 5 + 1) as u32;
+    let month = (if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    }) as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
 /// Участник в правой колонке.
 pub fn member_row(user: &User) -> AnyElement {
     div()
@@ -504,6 +565,13 @@ mod tests {
     fn clock_is_zero_padded() {
         assert_eq!(clock(0), "00:00");
         assert_eq!(clock(90 * 60_000), "01:30");
+    }
+
+    #[test]
+    fn dates_are_formatted_like_discord() {
+        assert_eq!(date_label(0), "1 января 1970 г.");
+        // 2026-12-19T22:05:42Z
+        assert_eq!(date_label(1_797_717_942_000), "19 декабря 2026 г.");
     }
 
     #[test]
