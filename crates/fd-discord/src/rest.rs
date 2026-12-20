@@ -78,20 +78,35 @@ impl Rest {
         self.get("/users/@me").await
     }
 
+    /// Список серверов. Разбираем по одному элементу: если Discord прислал
+    /// сервер без имени (бывает у недоступных), терять весь список глупо.
     pub async fn guilds(&self) -> Result<Vec<RawGuild>> {
-        self.get("/users/@me/guilds").await
+        let items: Vec<serde_json::Value> = self.get("/users/@me/guilds").await?;
+        Ok(items
+            .into_iter()
+            .filter_map(|item| serde_json::from_value(item).ok())
+            .collect())
     }
 
     pub async fn channels(&self, guild_id: Id) -> Result<Vec<RawChannel>> {
-        self.get(&format!("/guilds/{guild_id}/channels")).await
+        let items: Vec<serde_json::Value> =
+            self.get(&format!("/guilds/{guild_id}/channels")).await?;
+        Ok(items
+            .into_iter()
+            .filter_map(|item| serde_json::from_value(item).ok())
+            .collect())
     }
 
     /// Последние сообщения канала, от старых к новым — в том порядке,
     /// в котором их рисует лента.
     pub async fn messages(&self, channel_id: Id, limit: u16) -> Result<Vec<RawMessage>> {
-        let mut messages: Vec<RawMessage> = self
+        let items: Vec<serde_json::Value> = self
             .get(&format!("/channels/{channel_id}/messages?limit={limit}"))
             .await?;
+        let mut messages: Vec<RawMessage> = items
+            .into_iter()
+            .filter_map(|item| serde_json::from_value(item).ok())
+            .collect();
         messages.reverse();
         Ok(messages)
     }

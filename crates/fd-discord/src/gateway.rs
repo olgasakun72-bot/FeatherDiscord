@@ -271,3 +271,40 @@ async fn next_json(stream: &mut SplitStream<Socket>, seconds: u64) -> Result<Val
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Коды закрытия должны объяснять человеку, что делать, а не пугать числом.
+    #[test]
+    fn close_codes_are_explained() {
+        let intents = Closed {
+            code: 4014,
+            reason: String::new(),
+        }
+        .to_string();
+        assert!(intents.contains("Message Content"), "{intents}");
+
+        let token = Closed {
+            code: 4004,
+            reason: String::new(),
+        }
+        .to_string();
+        assert!(token.contains("токен"), "{token}");
+
+        let unknown = Closed {
+            code: 4321,
+            reason: "просто так".into(),
+        }
+        .to_string();
+        assert!(unknown.contains("4321"), "{unknown}");
+    }
+
+    /// Без Message Content Intent клиент обязан работать: падает только текст.
+    #[test]
+    fn message_content_is_a_single_bit() {
+        assert_eq!(INTENTS & MESSAGE_CONTENT, MESSAGE_CONTENT);
+        assert_ne!(INTENTS & !MESSAGE_CONTENT, 0);
+    }
+}

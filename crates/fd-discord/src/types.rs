@@ -44,6 +44,8 @@ impl RawUser {
 #[derive(Debug, Clone, Deserialize)]
 pub struct RawGuild {
     pub id: String,
+    /// У недоступных серверов имени может не быть — такой сервер покажем как «Сервер».
+    #[serde(default)]
     pub name: String,
 }
 
@@ -135,10 +137,18 @@ pub fn guild_from_raw(raw: &RawGuild, channels: &[RawChannel]) -> Option<Guild> 
     let mut channels: Vec<Channel> = channels.iter().filter_map(RawChannel::to_model).collect();
     channels.sort_by_key(|channel| (channel.kind == ChannelKind::Voice, channel.id));
 
+    // Сервер без имени (бывает у недоступных) не должен выглядеть пустой
+    // иконкой без буквы.
+    let name = if raw.name.trim().is_empty() {
+        "Сервер".to_string()
+    } else {
+        raw.name.clone()
+    };
+
     Some(Guild {
         id,
-        name: raw.name.clone(),
-        short: short_name(&raw.name),
+        short: short_name(&name),
+        name,
         accent: accent_for(raw.id.as_bytes()),
         unread: 0,
         channels,
@@ -222,6 +232,17 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guild_without_name_still_has_label() {
+        let raw = RawGuild {
+            id: "42".to_string(),
+            name: String::new(),
+        };
+        let guild = guild_from_raw(&raw, &[]).expect("сервер без имени");
+        assert_eq!(guild.name, "Сервер");
+        assert_eq!(guild.short, "С");
+    }
 
     #[test]
     fn parses_discord_timestamp() {

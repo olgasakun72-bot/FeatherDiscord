@@ -296,7 +296,13 @@ impl Root {
             Event::Ready { name } => self.status = format!("подключён как {name}"),
             Event::Me(user) => self.me = user,
             Event::Guild(guild) => self.upsert_guild(guild),
-            Event::Message(message) => self.push_live(message),
+            Event::Message(message) => {
+                // Без Message Content Intent текст приходит пустым: пустые
+                // строки в ленте выглядят как поломка, поэтому пропускаем.
+                if !message.content.trim().is_empty() {
+                    self.push_live(message);
+                }
+            }
             Event::History {
                 channel_id,
                 messages,
@@ -1175,6 +1181,12 @@ impl Root {
             .current_channel()
             .map(|channel| channel.name)
             .unwrap_or_default();
+        // Канала может не быть вовсе — тогда подсказка без решётки и прочерка.
+        let placeholder = if channel_name.is_empty() {
+            "Написать сообщение".to_string()
+        } else {
+            format!("Написать в #{channel_name}")
+        };
 
         div()
             .px_4()
@@ -1216,11 +1228,7 @@ impl Root {
                             .truncate()
                             .text_base()
                             .text_color(color)
-                            .child(if is_empty {
-                                format!("Написать в #{channel_name}")
-                            } else {
-                                text
-                            }),
+                            .child(if is_empty { placeholder } else { text }),
                     )
                     .child(
                         div()
