@@ -62,11 +62,16 @@ jobs:
         if: ${{ failure() && runner.os == 'Linux' }}
         shell: bash
         run: |
-          if [ -f /tmp/test.log ]; then
-            grep -E "^(error|failures:|test result:|thread '|---- )" -A 3 /tmp/test.log | tail -n 35 | sed 's/%/%25/g; s/\r//g' | while IFS= read -r line; do
+          if [ ! -f /tmp/test.log ]; then
+            echo "::error::/tmp/test.log не создан — тесты не запускались"
+            exit 0
+          fi
+          # Сначала самое важное: ошибки и итоги. Потом хвост — он может
+          # понадобиться, если ошибка выглядит нестандартно.
+          {
+            grep -E "^(error|failures:|test result:|thread '|---- )" -A 3 /tmp/test.log | head -n 22 || true
+            echo "— хвост —"
+            tail -n 18 /tmp/test.log
+          } | sed 's/%/%25/g; s/\r//g' | while IFS= read -r line; do
               echo "::error::$line"
             done
-          else
-            echo "::error::/tmp/test.log не создан — тесты не запускались"
-          fi
-
