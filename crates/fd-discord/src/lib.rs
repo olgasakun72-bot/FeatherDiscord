@@ -145,7 +145,7 @@ async fn setup(
     events: StdSender<Event>,
     commands: Receiver<Command>,
 ) -> Result<()> {
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(2048);
 
     // Мост: tokio-канал → обычный канал, который читает UI-поток.
     let forward = events.clone();
