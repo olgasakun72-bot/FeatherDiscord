@@ -7,7 +7,9 @@
 //! Раскладка как в Discord: рейл серверов, каналы, лента, участники и панель
 //! пользователя. Данные — из Discord, если есть токен бота, иначе демо.
 
+mod devices;
 mod root;
+mod screens;
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use gpui::prelude::*;

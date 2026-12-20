@@ -28,6 +28,10 @@ pub const ON_ACCENT: u32 = 0xffffff;
 
 // Акценты
 pub const ACCENT: u32 = 0x5865f2;
+pub const ACCENT_HOVER: u32 = 0x4752c4;
+pub const LINK: u32 = 0x00a8fc;
+pub const LINK_HOVER: u32 = 0x33bffc;
+pub const ERROR: u32 = 0xfa777c;
 pub const BADGE: u32 = 0xf23f43;
 pub const ONLINE: u32 = 0x23a55a;
 
@@ -86,4 +90,8 @@ pub fn text() -> Rgba {
 
 pub fn body() -> Rgba {
     rgb(BODY)
+}
+
+pub fn link() -> Rgba {
+    rgb(LINK)
 }

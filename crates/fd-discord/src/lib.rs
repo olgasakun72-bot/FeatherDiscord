@@ -9,6 +9,7 @@
 //! Токен — **бота**, не пользователя: self-bot нарушает правила Discord и
 //! приводит к блокировке аккаунта. Как завести бота — `docs/ACCOUNT.md`.
 
+pub mod auth;
 pub mod gateway;
 pub mod rest;
 pub mod types;

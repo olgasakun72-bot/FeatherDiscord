@@ -1,6 +1,10 @@
-//! Корневое представление: рейл серверов, сайдбар каналов, лента, композер.
+//! Корневое представление: экраны приложения и сам чат.
 //!
-//! Два режима в одном типе:
+//! Экранов пять: знакомство при первом запуске, вход по токену, объяснение
+//! про аккаунт Discord, настройки и чат. Переключение — одно поле `screen`,
+//! отдельные сущности не нужны: так нет лишнего слоя и лишних кадров.
+//!
+//! Чат в двух режимах:
 //! - **сеть** — есть токен бота (`FD_TOKEN` или файл), данные приходят из Discord
 //!   через `fd_discord::Backend`, лента обновляется живыми событиями;
 //! - **демо** — токена нет, показываем синтетику, чтобы окно не было пустым.
@@ -10,10 +14,12 @@
 //! ввод не зависят от ответа Discord.
 
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
-use fd_discord::{Backend, Command, Event};
+use fd_discord::{Backend, Command, Event, auth};
 use fd_model::{Channel, ChannelKind, Delivery, Guild, Id, Message, User, demo};
+use crate::{devices, screens};
 use fd_ui::{fonts, theme, widgets};
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, KeyDownEvent, ListAlignment, ListState, SharedString,
@@ -25,6 +31,16 @@ const HISTORY_LIMIT: u16 = 50;
 
 /// Как часто проверяем, не пришло ли что-то из сети.
 const PUMP_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Какой экран показан.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Setup,
+    Login,
+    Register,
+    Settings,
+    Main,
+}
 
 pub struct Root {
     guilds: Vec<Guild>,
@@ -40,6 +56,21 @@ pub struct Root {
     me: User,
     status: String,
     network: Option<Backend>,
+    /// Откуда взят токен — показываем в настройках.
+    account: String,
+
+    // --- экраны вне чата
+    screen: Screen,
+    setup_step: u8,
+    devices: Vec<String>,
+    device_ix: usize,
+    token_draft: String,
+    token_focus: FocusHandle,
+    editing: bool,
+    login_error: Option<String>,
+    logging_in: bool,
+    /// Проверка токена идёт в отдельном потоке; здесь появляется результат.
+    pending: Option<(String, Receiver<anyhow::Result<User>>)>,
 }
 
 /// Строка ленты: сообщение или разделитель дня.
@@ -64,6 +95,16 @@ impl Root {
             ),
         };
 
+        let screen = if network.is_some() {
+            Screen::Main
+        } else {
+            Screen::Setup
+        };
+        let account = network
+            .as_ref()
+            .map(|backend| backend.account.clone())
+            .unwrap_or_else(|| "токена нет".to_string());
+
         let mut root = Self {
             guilds,
             guild_ix: 0,
@@ -76,6 +117,17 @@ impl Root {
             me: demo::me(),
             status,
             network,
+            account,
+            screen,
+            setup_step: 0,
+            devices: devices::input_devices(),
+            device_ix: 0,
+            token_draft: String::new(),
+            token_focus: cx.focus_handle(),
+            editing: false,
+            login_error: None,
+            logging_in: false,
+            pending: None,
         };
 
         if root.network.is_none() {
@@ -95,23 +147,77 @@ impl Root {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(PUMP_INTERVAL).await;
             let alive = this
-                .update(cx, |root, cx| {
-                    let events = root.take_events();
-                    if events.is_empty() {
-                        return false;
-                    }
-                    for event in events {
-                        root.apply(event);
-                    }
-                    cx.notify();
-                    true
-                })
+                .update(cx, |root, cx| root.tick(cx))
                 .unwrap_or(false);
             if !alive {
                 break;
             }
         })
         .detach();
+    }
+
+    /// Один тик: события сети, результат проверки токена, перерисовка.
+    fn tick(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut changed = false;
+
+        for event in self.take_events() {
+            self.apply(event);
+            changed = true;
+        }
+
+        if self.poll_login() {
+            changed = true;
+        }
+
+        if changed {
+            cx.notify();
+        }
+        true
+    }
+
+    /// Забирает результат проверки токена, если он уже пришёл.
+    fn poll_login(&mut self) -> bool {
+        let result = match self.pending.as_ref() {
+            Some((_, receiver)) => match receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err(anyhow::anyhow!("проверка токена прервалась")))
+                }
+            },
+            None => None,
+        };
+
+        let Some(result) = result else {
+            return false;
+        };
+        let Some((token, _)) = self.pending.take() else {
+            return false;
+        };
+
+        self.logging_in = false;
+        match result {
+            Ok(user) => {
+                if let Err(error) = auth::save_token(&token) {
+                    eprintln!("токен не сохранён: {error:#}");
+                }
+                self.me = user;
+                self.account = "файл конфигурации".to_string();
+                self.token_draft.clear();
+                self.login_error = None;
+                self.screen = Screen::Main;
+                self.status = "подключаюсь к Discord…".to_string();
+                self.network = Backend::start();
+                if self.network.is_none() {
+                    self.status = "не удалось запустить сеть".to_string();
+                    self.screen = Screen::Login;
+                }
+            }
+            Err(error) => {
+                self.login_error = Some(format!("{error:#}"));
+            }
+        }
+        true
     }
 
     fn take_events(&mut self) -> Vec<Event> {
@@ -364,6 +470,97 @@ impl Root {
         }
     }
 
+    // ------------------------------------------------------------------
+    // Экраны вне чата
+    // ------------------------------------------------------------------
+
+    fn on_token_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        // Shift ввод не блокирует: в токене бота есть заглавные буквы.
+        let shortcut =
+            modifiers.control || modifiers.alt || modifiers.platform || modifiers.function;
+        let paste = shortcut && key.eq_ignore_ascii_case("v");
+
+        match key {
+            "enter" => {
+                self.submit_login(cx);
+                return;
+            }
+            "escape" => {
+                self.editing = false;
+                cx.notify();
+                return;
+            }
+            "backspace" => {
+                if shortcut {
+                    self.token_draft.clear();
+                } else {
+                    self.token_draft.pop();
+                }
+            }
+            _ if paste => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    // Токен — одна строка; переносы из буфера только мешают.
+                    self.token_draft.push_str(text.trim());
+                }
+            }
+            _ => {
+                if !shortcut {
+                    if let Some(text) = event.keystroke.key_char.as_ref() {
+                        self.token_draft.push_str(text);
+                    }
+                }
+            }
+        }
+
+        cx.notify();
+    }
+
+    /// Проверка токена: сеть уходит в отдельный поток, результат подхватит
+    /// `poll_login` в очередном тике.
+    fn submit_login(&mut self, cx: &mut Context<Self>) {
+        if self.logging_in {
+            return;
+        }
+
+        let token = self.token_draft.trim().to_string();
+        if token.is_empty() {
+            self.login_error = Some("введите токен бота".to_string());
+            cx.notify();
+            return;
+        }
+
+        self.login_error = None;
+        self.logging_in = true;
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let attempt = token.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(auth::verify_blocking(&attempt));
+        });
+
+        self.pending = Some((token, receiver));
+        cx.notify();
+    }
+
+    fn logout(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = auth::clear_token() {
+            eprintln!("токен удалить не удалось: {error:#}");
+        }
+
+        self.network = None;
+        self.guilds.clear();
+        self.guild_ix = 0;
+        self.channel_ix = 0;
+        self.me = demo::me();
+        self.account = "токена нет".to_string();
+        self.status = String::new();
+        self.set_messages(Vec::new());
+        self.screen = Screen::Login;
+        cx.notify();
+    }
+
     fn render_rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let guilds = self.guilds.clone();
         let selected = self.guild_ix;
@@ -507,7 +704,16 @@ impl Root {
                     ),
             )
             .child(body)
-            .child(widgets::user_panel(&self.me))
+            .child(
+                div()
+                    .id("user-panel")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.screen = Screen::Settings;
+                        cx.notify();
+                    }))
+                    .child(widgets::user_panel(&self.me)),
+            )
             .into_any()
     }
 
@@ -785,20 +991,342 @@ impl Root {
             )
             .into_any()
     }
-}
 
-impl Render for Root {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Сам чат: рейл серверов, каналы, лента, участники.
+    fn render_main(&mut self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .size_full()
             .flex()
-            .font_family(fonts::FAMILY)
-            .bg(theme::bg())
-            .text_color(rgb(theme::TEXT))
             .child(self.render_rail(cx))
             .child(self.render_sidebar(cx))
             .child(self.render_chat(cx))
             .child(self.render_members())
+            .into_any()
+    }
+
+    /// Первый запуск: три шага вместо пустого окна с непонятной ошибкой.
+    fn render_setup(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        const STEPS: u8 = 3;
+        let step = self.setup_step.min(STEPS - 1);
+
+        let mut card = screens::card()
+            .child(screens::label(&format!("НАСТРОЙКА · ШАГ {}/{STEPS}", step + 1)));
+
+        match step {
+            0 => {
+                card = card
+                    .child(screens::title("FeatherDiscord"))
+                    .child(screens::subtitle(
+                        "Нативный клиент Discord на Rust: GPU вместо Chromium, шумодав в микрофоне и вход по токену бота, а не аккаунта.",
+                    ))
+                    .child(screens::bullet("Один процесс и десятки мегабайт вместо сотен"))
+                    .child(screens::bullet("Шумодав RNNoise и подавление эха"))
+                    .child(screens::bullet("Вход от бота — правила Discord не нарушаются"))
+                    .child(
+                        screens::buttons().child(
+                            screens::primary("Начать")
+                                .id("setup-start")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.setup_step = 1;
+                                    cx.notify();
+                                })),
+                        ),
+                    );
+            }
+            1 => {
+                card = card
+                    .child(screens::title("Звук"))
+                    .child(screens::subtitle(
+                        "Микрофон нужен для голоса. Наушники обязательны: с колонками получится петля «микрофон → колонки → микрофон».",
+                    ));
+
+                if self.devices.is_empty() {
+                    card = card.child(screens::error(
+                        "Устройства ввода не найдены. Голос работать не будет, остальное — да.",
+                    ));
+                } else {
+                    for (index, device) in self.devices.iter().enumerate() {
+                        let selected = index == self.device_ix;
+                        card = card.child(
+                            div()
+                                .id(("device", index))
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .px_3()
+                                .py(px(8.))
+                                .rounded_md()
+                                .cursor_pointer()
+                                .bg(rgb(if selected {
+                                    theme::ACTIVE
+                                } else {
+                                    theme::RAIL
+                                }))
+                                .text_sm()
+                                .text_color(rgb(if selected {
+                                    theme::TEXT
+                                } else {
+                                    theme::MUTED
+                                }))
+                                .child(if selected { "●" } else { "○" })
+                                .child(device.clone())
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.device_ix = index;
+                                    cx.notify();
+                                })),
+                        );
+                    }
+                }
+
+                card = card.child(
+                    screens::buttons()
+                        .child(
+                            screens::ghost("Назад")
+                                .id("setup-audio-back")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.setup_step = 0;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            screens::primary("Дальше")
+                                .id("setup-audio-next")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.setup_step = 2;
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            }
+            _ => {
+                card = card
+                    .child(screens::title("Готово"))
+                    .child(screens::subtitle(
+                        "Осталось войти. Нужен токен бота — как его получить, написано на следующем экране.",
+                    ))
+                    .child(
+                        screens::buttons().child(
+                            screens::primary("Войти")
+                                .id("setup-login")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.screen = Screen::Login;
+                                    this.editing = true;
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                    .child(
+                        screens::link("Посмотреть демо без входа").id("setup-demo").on_click(
+                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.screen = Screen::Main;
+                                this.status =
+                                    "демо-режим: токена нет — см. docs/ACCOUNT.md".to_string();
+                                this.open_demo_channel();
+                                cx.notify();
+                            }),
+                        ),
+                    );
+            }
+        }
+
+        screens::backdrop().child(card).into_any()
+    }
+
+    fn render_login(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let focus = self.token_focus.clone();
+        let editing = self.editing;
+        let value = self.token_draft.clone();
+
+        let mut card = screens::card()
+            .child(screens::title("Вход"))
+            .child(screens::subtitle("Вставьте токен бота — клиент подключится к вашим серверам."))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(screens::label("ТОКЕН БОТА"))
+                    .child(
+                        screens::field(&value, "Вставьте токен (Ctrl+V)", editing)
+                            .id("token-field")
+                            .track_focus(&focus)
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.editing = true;
+                                window.focus(&this.token_focus, cx);
+                                cx.notify();
+                            }))
+                            .on_key_down(cx.listener(Self::on_token_key)),
+                    ),
+            );
+
+        if let Some(error) = self.login_error.clone() {
+            card = card.child(screens::error(&error));
+        }
+
+        let label = if self.logging_in {
+            "Проверяю…"
+        } else {
+            "Войти"
+        };
+
+        card = card
+            .child(
+                screens::primary(label)
+                    .id("login-submit")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.submit_login(cx);
+                    })),
+            )
+            .child(
+                screens::buttons()
+                    .child(
+                        screens::link("Где взять токен")
+                            .id("login-help")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.screen = Screen::Register;
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        screens::link("Демо без входа")
+                            .id("login-demo")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.screen = Screen::Main;
+                                this.status = "демо-режим: токена нет — см. docs/ACCOUNT.md"
+                                    .to_string();
+                                this.open_demo_channel();
+                                cx.notify();
+                            })),
+                    ),
+            );
+
+        screens::backdrop().child(card).into_any()
+    }
+
+    /// Здесь честно: аккаунт Discord регистрируется только на discord.com.
+    /// Приложение, которое «регистрирует» аккаунт само, — это self-bot и бан.
+    fn render_register(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        screens::backdrop()
+            .child(
+                screens::card()
+                    .child(screens::title("Аккаунт и токен"))
+                    .child(screens::body(
+                        "Аккаунт Discord создаётся только на сайте Discord: сторонние приложения не могут регистрировать аккаунты — и не должны. Вход по логину и паролю аккаунта нарушает правила Discord и приводит к блокировке.",
+                    ))
+                    .child(screens::body(
+                        "Поэтому FeatherDiscord работает от бота. Бот видит те серверы, куда его пригласили, и читает сообщения, на которые ему выдали права.",
+                    ))
+                    .child(screens::label("КАК ПОЛУЧИТЬ ТОКЕН"))
+                    .child(screens::bullet(
+                        "1. discord.com/developers/applications → New Application",
+                    ))
+                    .child(screens::bullet("2. Вкладка Bot → Reset Token → скопировать"))
+                    .child(screens::bullet(
+                        "3. Включить Message Content Intent, иначе текст сообщений будет пустым",
+                    ))
+                    .child(screens::bullet(
+                        "4. OAuth2 → URL Generator: scope bot, права View Channels / Read History / Send Messages → пригласить бота на свои серверы",
+                    ))
+                    .child(
+                        screens::buttons()
+                            .child(
+                                screens::ghost("Создать бота")
+                                    .id("register-bot")
+                                    .on_click(cx.listener(
+                                        |_this, _: &ClickEvent, _window, cx| {
+                                            cx.open_url(
+                                                "https://discord.com/developers/applications",
+                                            );
+                                        },
+                                    )),
+                            )
+                            .child(
+                                screens::ghost("Создать аккаунт Discord")
+                                    .id("register-account")
+                                    .on_click(cx.listener(
+                                        |_this, _: &ClickEvent, _window, cx| {
+                                            cx.open_url("https://discord.com/register");
+                                        },
+                                    )),
+                            ),
+                    )
+                    .child(
+                        screens::link("← Назад ко входу").id("register-back").on_click(
+                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.screen = Screen::Login;
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            )
+            .into_any()
+    }
+
+    fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let mut card = screens::card()
+            .child(screens::title("Настройки"))
+            .child(screens::label("АККАУНТ"))
+            .child(screens::body(&format!("{} · бот", self.me.name)))
+            .child(screens::body(&format!("токен: {}", self.account)));
+
+        if let Some(channel) = self.current_channel() {
+            card = card.child(screens::body(&format!(
+                "открыт канал: #{} ({})",
+                channel.name, self.status
+            )));
+        }
+
+        card = card.child(screens::label("МИКРОФОН"));
+        if self.devices.is_empty() {
+            card = card.child(screens::body("устройства ввода не найдены"));
+        } else {
+            for device in self.devices.iter() {
+                card = card.child(screens::body(device));
+            }
+        }
+
+        card.child(
+            screens::buttons()
+                .child(
+                    screens::ghost("Выйти из аккаунта")
+                        .id("settings-logout")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.logout(cx);
+                        })),
+                )
+                .child(div().flex_1())
+                .child(
+                    screens::primary("К чату")
+                        .id("settings-back")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.screen = Screen::Main;
+                            cx.notify();
+                        })),
+                ),
+        )
+        .into_any()
+    }
+}
+
+impl Render for Root {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let screen = match self.screen {
+            Screen::Setup => self.render_setup(cx),
+            Screen::Login => self.render_login(cx),
+            Screen::Register => self.render_register(cx),
+            Screen::Settings => self.render_settings(cx),
+            Screen::Main => self.render_main(cx),
+        };
+
+        div()
+            .size_full()
+            .font_family(fonts::FAMILY)
+            .bg(theme::bg())
+            .text_color(rgb(theme::TEXT))
+            .child(screen)
     }
 }
 
