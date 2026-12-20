@@ -1151,9 +1151,10 @@ impl Root {
                         screens::buttons().child(
                             screens::primary("Войти")
                                 .id("setup-login")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.screen = Screen::Login;
                                     this.editing = true;
+                                    window.focus(&this.token_focus, cx);
                                     cx.notify();
                                 })),
                         ),
@@ -1223,7 +1224,7 @@ impl Root {
             .child(
                 screens::buttons()
                     .child(
-                        screens::link("Где взять токен")
+                        screens::link("Регистрация · где взять токен")
                             .id("login-help")
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.screen = Screen::Register;
@@ -1367,11 +1368,12 @@ impl Root {
                         .child(
                             screens::ghost("Сменить токен")
                                 .id("settings-token")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.token_draft.clear();
                                     this.login_error = None;
                                     this.editing = true;
                                     this.screen = Screen::Login;
+                                    window.focus(&this.token_focus, cx);
                                     cx.notify();
                                 })),
                         )
