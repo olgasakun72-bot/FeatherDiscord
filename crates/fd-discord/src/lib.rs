@@ -41,6 +41,13 @@ pub enum Event {
     History { channel_id: Id, messages: Vec<Message> },
     Sent(Message),
     SendFailed { channel_id: Id, content: String },
+    /// Живое соединение: живо ли и, если нет, почему.
+    Gateway { alive: bool, detail: Option<String> },
+    /// Снимок серверов по REST: сколько бот видит и не сломалось ли что-то.
+    Snapshot { total: usize, error: Option<String> },
+    /// Предупреждение, которое надо показать, но которое не ошибка.
+    /// Пример: клиент вошёл без Message Content Intent.
+    Note(String),
 }
 
 /// Что интерфейс просит у сети.
@@ -197,7 +204,21 @@ async fn load_snapshot(rest: Rest, tx: Sender<Event>) -> Result<()> {
         let _ = tx.send(Event::Me(user)).await;
     }
 
-    let guilds = rest.guilds().await?;
+    let guilds = match rest.guilds().await {
+        Ok(guilds) => guilds,
+        Err(error) => {
+            // Без этого сообщения UI не отличает «бот никуда не приглашён» от
+            // «REST не ответил» и советует не то.
+            let _ = tx
+                .send(Event::Snapshot {
+                    total: 0,
+                    error: Some(format!("{error:#}")),
+                })
+                .await;
+            return Err(error);
+        }
+    };
+
     let total = guilds.len();
 
     for raw in guilds {
@@ -210,6 +231,7 @@ async fn load_snapshot(rest: Rest, tx: Sender<Event>) -> Result<()> {
         }
     }
 
+    let _ = tx.send(Event::Snapshot { total, error: None }).await;
     let _ = tx
         .send(Event::Status(format!(
             "Discord подключён · серверов: {total}"

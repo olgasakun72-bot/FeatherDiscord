@@ -83,6 +83,15 @@ pub struct Root {
     account: String,
     /// Готовая ссылка «пригласить бота» — собирается из токена.
     invite: Option<String>,
+    /// Сколько серверов бот видит по REST: `None` — снимок ещё не приехал.
+    servers_seen: Option<usize>,
+    /// Живо ли соединение gateway, и почему нет.
+    gateway_alive: bool,
+    gateway_error: Option<String>,
+    /// Ошибка загрузки серверов через REST (не путать с «серверов нет»).
+    snapshot_error: Option<String>,
+    /// Предупреждение от сети: показывается полоской над композером.
+    note: Option<String>,
 
     // --- экраны вне чата
     screen: Screen,
@@ -146,6 +155,11 @@ impl Root {
             network,
             account,
             invite,
+            servers_seen: None,
+            gateway_alive: false,
+            gateway_error: None,
+            snapshot_error: None,
+            note: None,
             screen,
             settings_tab: SettingsTab::Account,
             setup_step: 0,
@@ -235,10 +249,7 @@ impl Root {
                 self.login_error = None;
 
                 // Демо-данные больше не нужны: сейчас приедут настоящие серверы.
-                self.guilds.clear();
-                self.guild_ix = 0;
-                self.channel_ix = 0;
-                self.set_messages(Vec::new());
+                self.reset_network_state();
 
                 self.invite = auth::invite_url(&token);
                 self.status = "подключаюсь к Discord…".to_string();
@@ -299,6 +310,15 @@ impl Root {
                 channel_id,
                 content,
             } => self.mark_failed(channel_id, &content),
+            Event::Gateway { alive, detail } => {
+                self.gateway_alive = alive;
+                self.gateway_error = detail;
+            }
+            Event::Snapshot { total, error } => {
+                self.servers_seen = Some(total);
+                self.snapshot_error = error;
+            }
+            Event::Note(text) => self.note = Some(text),
         }
     }
 
@@ -611,20 +631,43 @@ impl Root {
         cx.notify();
     }
 
+    /// Сбрасывает всё, что пришло из сети: после входа, выхода и переподключения.
+    fn reset_network_state(&mut self) {
+        self.network = None;
+        self.guilds.clear();
+        self.guild_ix = 0;
+        self.channel_ix = 0;
+        self.servers_seen = None;
+        self.gateway_alive = false;
+        self.gateway_error = None;
+        self.snapshot_error = None;
+        self.note = None;
+        self.set_messages(Vec::new());
+    }
+
+    /// Перезапуск сети: то же, что «выключить и включить», но без потери токена.
+    fn reconnect(&mut self, cx: &mut Context<Self>) {
+        self.reset_network_state();
+        self.me = demo::me();
+        self.status = "переподключаюсь…".to_string();
+        self.network = Backend::start();
+        if self.network.is_none() {
+            self.status = "токена нет".to_string();
+            self.screen = Screen::Login;
+        }
+        cx.notify();
+    }
+
     fn logout(&mut self, cx: &mut Context<Self>) {
         if let Err(error) = auth::clear_token() {
             eprintln!("токен удалить не удалось: {error:#}");
         }
 
-        self.network = None;
-        self.guilds.clear();
-        self.guild_ix = 0;
-        self.channel_ix = 0;
+        self.reset_network_state();
         self.me = demo::me();
         self.account = "токена нет".to_string();
         self.invite = None;
         self.status = String::new();
-        self.set_messages(Vec::new());
         self.screen = Screen::Login;
         cx.notify();
     }
@@ -877,7 +920,7 @@ impl Root {
                     .child("Поиск"),
             );
 
-        div()
+        let mut column = div()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -885,28 +928,41 @@ impl Root {
             .flex_col()
             .bg(theme::bg())
             .child(header)
-            .child(feed)
-            .child(self.render_composer(cx))
-            .into_any()
+            .child(feed);
+
+        // Предупреждение сети — полоской над композером: его видно всегда,
+        // в отличие от строки статуса, которую перетирают новые события.
+        if let Some(note) = self.note.clone() {
+            column = column.child(
+                div()
+                    .flex_shrink_0()
+                    .px_4()
+                    .py(px(6.))
+                    .bg(rgb(theme::PANEL))
+                    .text_xs()
+                    .line_height(px(16.))
+                    .text_color(rgb(theme::ERROR))
+                    .whitespace_normal()
+                    .child(note),
+            );
+        }
+
+        column.child(self.render_composer(cx)).into_any()
     }
 
-    /// Пустая лента: подсказка, кнопка приглашения или причина отказа —
-    /// в зависимости от того, что случилось.
+    /// Пустая лента. Показываем ровно то, что случилось: демо, ошибку REST,
+    /// мёртвый gateway или «бота не позвали». Это разные проблемы и лечатся
+    /// они по-разному, поэтому и тексты разные.
     fn render_empty_feed(
         &mut self,
         channel: Option<Channel>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let online = self.network.is_some();
-        let empty = self.guilds.is_empty();
-
-        // Сеть отчиталась об ошибке: чаще всего это отозванный токен.
-        let failure = if online && empty && self.status.starts_with("сеть:") {
-            Some(self.status.clone())
-        } else {
-            None
-        };
-        let invite = if online && empty && failure.is_none() {
+        let snapshot_error = self.snapshot_error.clone();
+        let gateway_error = self.gateway_error.clone();
+        let no_servers = self.servers_seen == Some(0);
+        let invite = if online && no_servers {
             self.invite.clone()
         } else {
             None
@@ -914,26 +970,48 @@ impl Root {
 
         let mut panel = div().max_w(px(460.)).flex().flex_col().gap(px(10.));
 
-        if let Some(error) = failure {
+        if !online {
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .line_height(px(20.))
+                    .text_color(rgb(theme::MUTED))
+                    .whitespace_normal()
+                    .child(empty_hint(false, channel.as_ref())),
+            );
+        } else if let Some(error) = snapshot_error {
+            // REST не ответил: это не «серверов нет», а «не смогли узнать».
             panel = panel
-                .child(screens::title("Discord не пускает"))
+                .child(screens::title("Серверы не загрузились"))
                 .child(screens::error(&error))
                 .child(screens::body(
-                    "Токен мог быть отозван (Reset Token) или скопирован не целиком. Возьмите новый и войдите заново — файл со старым перезапишется.",
+                    "Список серверов приходит из REST. Если токен отозван или Discord недоступен, серверов не будет — попробуйте ещё раз, а если не поможет, войдите с новым токеном.",
                 ))
                 .child(
-                    div().w(px(300.)).child(
-                        screens::primary("Сменить токен")
-                            .id("empty-retoken")
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.token_draft.clear();
-                                this.login_error = None;
-                                this.editing = true;
-                                this.screen = Screen::Login;
-                                window.focus(&this.token_focus, cx);
-                                cx.notify();
-                            })),
-                    ),
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(
+                            div().w(px(220.)).child(
+                                screens::primary("Повторить")
+                                    .id("empty-retry")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.reconnect(cx);
+                                    })),
+                            ),
+                        )
+                        .child(
+                            screens::ghost("Сменить токен")
+                                .id("empty-retoken")
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.token_draft.clear();
+                                    this.login_error = None;
+                                    this.editing = true;
+                                    this.screen = Screen::Login;
+                                    window.focus(&this.token_focus, cx);
+                                    cx.notify();
+                                })),
+                        ),
                 );
         } else if let Some(url) = invite {
             panel = panel
@@ -959,6 +1037,23 @@ impl Root {
                             );
                         })),
                 );
+        } else if let Some(error) = gateway_error {
+            // REST работает, живое соединение — нет: история и отправка живы.
+            panel = panel
+                .child(screens::title("Живое соединение потеряно"))
+                .child(screens::error(&error))
+                .child(screens::body(
+                    "Серверы, каналы и история работают через REST — отправка тоже. Живые сообщения приедут, когда соединение восстановится само.",
+                ))
+                .child(
+                    div().w(px(220.)).child(
+                        screens::primary("Переподключиться")
+                            .id("empty-reconnect")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.reconnect(cx);
+                            })),
+                    ),
+                );
         } else {
             panel = panel.child(
                 div()
@@ -966,7 +1061,7 @@ impl Root {
                     .line_height(px(20.))
                     .text_color(rgb(theme::MUTED))
                     .whitespace_normal()
-                    .child(empty_hint(online, channel.as_ref())),
+                    .child(empty_hint(true, channel.as_ref())),
             );
         }
 
@@ -1594,12 +1689,37 @@ impl Root {
                     ));
             }
             SettingsTab::About => {
+                let gateway = if self.gateway_alive {
+                    "подключено".to_string()
+                } else if let Some(error) = self.gateway_error.clone() {
+                    format!("нет: {error}")
+                } else {
+                    "нет данных".to_string()
+                };
+                let servers = match self.servers_seen {
+                    Some(total) => format!("{total}"),
+                    None => "ещё не загружены".to_string(),
+                };
+                let snapshot = match self.snapshot_error.clone() {
+                    Some(error) => format!("ошибка: {error}"),
+                    None => "без ошибок".to_string(),
+                };
+                let note = self
+                    .note
+                    .clone()
+                    .unwrap_or_else(|| "нет".to_string());
+
                 panel = panel
                     .child(screens::setting_row(
                         "FeatherDiscord",
                         concat!("v", env!("CARGO_PKG_VERSION")),
                     ))
                     .child(screens::setting_row("Сборка", &status))
+                    .child(screens::label("СЕТЬ"))
+                    .child(screens::setting_row("Gateway", &gateway))
+                    .child(screens::setting_row("Серверов по REST", &servers))
+                    .child(screens::setting_row("Снимок", &snapshot))
+                    .child(screens::setting_row("Предупреждения", &note))
                     .child(screens::setting_row("UI", "GPUI, GPU-отрисовка"))
                     .child(screens::setting_row("Лицензия", "AGPL-3.0-or-later"))
                     .child(screens::buttons()
