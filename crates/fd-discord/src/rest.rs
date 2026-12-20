@@ -17,10 +17,22 @@ const USER_AGENT: &str = "FeatherDiscord (https://github.com/olgasakun72-bot/Fea
 pub struct Rest {
     client: reqwest::Client,
     token: String,
+    /// `Bot`-префикс есть только у токена бота: токен пользователя идёт как есть.
+    bot: bool,
 }
 
 impl Rest {
     pub fn new(token: impl Into<String>) -> Result<Self> {
+        Self::build(token, true)
+    }
+
+    /// Клиент с токеном пользователя. Нужен ровно в одном месте — чтобы
+    /// отличить «это токен аккаунта» от «токен битый» и сказать это человеку.
+    pub fn as_user(token: impl Into<String>) -> Result<Self> {
+        Self::build(token, false)
+    }
+
+    fn build(token: impl Into<String>, bot: bool) -> Result<Self> {
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .build()
@@ -28,14 +40,23 @@ impl Rest {
         Ok(Self {
             client,
             token: token.into(),
+            bot,
         })
+    }
+
+    fn authorization(&self) -> String {
+        if self.bot {
+            format!("Bot {}", self.token)
+        } else {
+            self.token.clone()
+        }
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         let response = self
             .client
             .get(format!("{BASE}{path}"))
-            .header("Authorization", format!("Bot {}", self.token))
+            .header("Authorization", self.authorization())
             .send()
             .await
             .with_context(|| format!("GET {path}: сеть недоступна"))?;
@@ -79,7 +100,7 @@ impl Rest {
         let response = self
             .client
             .post(format!("{BASE}/channels/{channel_id}/messages"))
-            .header("Authorization", format!("Bot {}", self.token))
+            .header("Authorization", self.authorization())
             .json(&SendBody { content })
             .send()
             .await

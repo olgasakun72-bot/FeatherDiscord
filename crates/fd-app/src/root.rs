@@ -81,6 +81,8 @@ pub struct Root {
     network: Option<Backend>,
     /// Откуда взят токен — показываем в настройках.
     account: String,
+    /// Готовая ссылка «пригласить бота» — собирается из токена.
+    invite: Option<String>,
 
     // --- экраны вне чата
     screen: Screen,
@@ -128,6 +130,7 @@ impl Root {
             .as_ref()
             .map(|backend| backend.account.clone())
             .unwrap_or_else(|| "токена нет".to_string());
+        let invite = fd_discord::load_token().and_then(|(token, _)| auth::invite_url(&token));
 
         let mut root = Self {
             guilds,
@@ -142,6 +145,7 @@ impl Root {
             status,
             network,
             account,
+            invite,
             screen,
             settings_tab: SettingsTab::Account,
             setup_step: 0,
@@ -236,6 +240,7 @@ impl Root {
                 self.channel_ix = 0;
                 self.set_messages(Vec::new());
 
+                self.invite = auth::invite_url(&token);
                 self.status = "подключаюсь к Discord…".to_string();
                 self.network = Backend::start();
 
@@ -558,6 +563,27 @@ impl Root {
         cx.notify();
     }
 
+    /// Вставка токена из буфера: один клик вместо Ctrl+V и Enter.
+    fn paste_token(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            self.login_error = Some("в буфере нет текста".to_string());
+            cx.notify();
+            return;
+        };
+
+        let token = text.trim().to_string();
+        if token.is_empty() {
+            self.login_error = Some("в буфере нет текста".to_string());
+            cx.notify();
+            return;
+        }
+
+        self.token_draft = token;
+        self.editing = true;
+        // Сразу проверяем: вставил и всё, отдельной кнопки не нужно.
+        self.submit_login(cx);
+    }
+
     /// Проверка токена: сеть уходит в отдельный поток, результат подхватит
     /// `poll_login` в очередном тике.
     fn submit_login(&mut self, cx: &mut Context<Self>) {
@@ -596,6 +622,7 @@ impl Root {
         self.channel_ix = 0;
         self.me = demo::me();
         self.account = "токена нет".to_string();
+        self.invite = None;
         self.status = String::new();
         self.set_messages(Vec::new());
         self.screen = Screen::Login;
@@ -772,19 +799,7 @@ impl Root {
         let list_state = self.list_state.clone();
 
         let feed: AnyElement = if rows.is_empty() {
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .max_w(px(440.))
-                        .text_sm()
-                        .text_color(rgb(theme::MUTED))
-                        .child(empty_hint(self.network.is_some(), channel.as_ref())),
-                )
-                .into_any()
+            self.render_empty_feed(channel, cx)
         } else {
             list(list_state, move |index, _window, _cx| match rows.get(index) {
                 Some(FeedRow::Divider(label)) => widgets::date_divider(label),
@@ -872,6 +887,71 @@ impl Root {
             .child(header)
             .child(feed)
             .child(self.render_composer(cx))
+            .into_any()
+    }
+
+    /// Пустая лента: подсказка, а если бота ещё не позвали на сервер — кнопка,
+    /// которая это исправляет. Ссылка собрана из токена, искать ничего не надо.
+    fn render_empty_feed(
+        &mut self,
+        channel: Option<Channel>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let online = self.network.is_some();
+        let invite = if online && self.guilds.is_empty() {
+            self.invite.clone()
+        } else {
+            None
+        };
+
+        let mut panel = div().max_w(px(460.)).flex().flex_col().gap(px(10.));
+
+        match invite {
+            Some(url) => {
+                panel = panel
+                    .child(screens::title("Бот пока не на серверах"))
+                    .child(screens::body(
+                        "Пусто, потому что бота не пригласили ни на один сервер. Кнопка ниже открывает приглашение с нужными правами — сервер появится в списке сам, перезапускать ничего не нужно.",
+                    ))
+                    .child(
+                        div().w(px(300.)).child(
+                            screens::primary("Добавить бота на сервер")
+                                .id("invite-bot")
+                                .on_click(cx.listener(
+                                    move |_this, _: &ClickEvent, _window, cx| {
+                                        cx.open_url(&url);
+                                    },
+                                )),
+                        ),
+                    )
+                    .child(
+                        screens::link("Инструкция целиком")
+                            .id("invite-doc")
+                            .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
+                                cx.open_url(
+                                    "https://github.com/olgasakun72-bot/FeatherDiscord/blob/main/docs/ACCOUNT.md",
+                                );
+                            })),
+                    );
+            }
+            None => {
+                panel = panel.child(
+                    div()
+                        .text_sm()
+                        .line_height(px(20.))
+                        .text_color(rgb(theme::MUTED))
+                        .whitespace_normal()
+                        .child(empty_hint(online, channel.as_ref())),
+                );
+            }
+        }
+
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(panel)
             .into_any()
     }
 
@@ -1200,6 +1280,21 @@ impl Root {
                                 cx.notify();
                             }))
                             .on_key_down(cx.listener(Self::on_token_key)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                screens::link("Вставить из буфера")
+                                    .id("login-paste")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.paste_token(cx);
+                                    })),
+                            )
+                            .child(div().flex_1())
+                            .child(screens::label("CTRL+V · ENTER")),
                     ),
             );
 
@@ -1353,6 +1448,8 @@ impl Root {
 
         match tab {
             SettingsTab::Account => {
+                let invite = self.invite.clone();
+
                 panel = panel
                     .child(screens::body(&format!(
                         "{name} — бот: его именем подписаны сообщения, и он видит только те серверы, куда его пригласили."
@@ -1388,6 +1485,21 @@ impl Root {
                     .child(screens::body(
                         "Выход удаляет файл с токеном. Переменная окружения FD_TOKEN останется — её клиент не трогает.",
                     ));
+
+                if let Some(url) = invite {
+                    panel = panel
+                        .child(screens::label("СЕРВЕРЫ"))
+                        .child(screens::body("Позвать бота ещё на один сервер:"))
+                        .child(
+                            screens::ghost("Добавить бота на сервер")
+                                .id("settings-invite")
+                                .on_click(cx.listener(
+                                    move |_this, _: &ClickEvent, _window, cx| {
+                                        cx.open_url(&url);
+                                    },
+                                )),
+                        );
+                }
             }
             SettingsTab::Voice => {
                 panel = panel
