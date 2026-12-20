@@ -374,54 +374,101 @@ impl Root {
             .flex()
             .flex_col()
             .items_center()
-            .gap_2()
-            .py_3()
-            .bg(theme::rail());
+            .py(px(12.))
+            .bg(theme::rail())
+            .child(rail_slot(widgets::home_button(selected == usize::MAX)));
+
+        rail = rail.child(
+            div()
+                .w_full()
+                .flex()
+                .justify_center()
+                .py(px(6.))
+                .child(widgets::rail_divider()),
+        );
 
         for (index, guild) in guilds.into_iter().enumerate() {
             let is_selected = index == selected;
-            rail = rail.child(
+            rail = rail.child(rail_slot(
                 div()
                     .id(("guild", index))
                     .w_full()
-                    .flex()
-                    .justify_center()
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.select_guild(index);
                         cx.notify();
                     }))
                     .child(widgets::guild_icon(&guild, is_selected)),
-            );
+            ));
         }
 
-        rail.into_any()
+        rail
+            .child(div().flex_1())
+            .child(rail_slot(
+                div()
+                    .size(px(48.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(rgb(theme::RAIL_ICON))
+                    .text_lg()
+                    .text_color(rgb(theme::ONLINE))
+                    .hover(|style| style.bg(rgb(theme::ACCENT)).text_color(rgb(theme::ON_ACCENT)))
+                    .child("+"),
+            ))
+            .into_any()
     }
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let guild = self.guilds.get(self.guild_ix).cloned();
         let selected = self.channel_ix;
 
-        let mut channels = div().flex().flex_col().gap_1().px_2();
+        let mut text_channels = div().flex().flex_col().px(px(8.));
+        let mut voice_channels = div().flex().flex_col().px(px(8.));
+        let mut has_voice = false;
+
         if let Some(guild) = guild.as_ref() {
             for (index, channel) in guild.channels.iter().cloned().enumerate() {
                 let is_selected = index == selected;
-                channels = channels.child(
-                    div()
-                        .id(("channel", index))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.select_channel(index);
-                            cx.notify();
-                        }))
-                        .child(widgets::channel_row(&channel, is_selected)),
-                );
+                let row = div()
+                    .id(("channel", index))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.select_channel(index);
+                        cx.notify();
+                    }))
+                    .child(widgets::channel_row(&channel, is_selected));
+
+                match channel.kind {
+                    ChannelKind::Text => text_channels = text_channels.child(row),
+                    ChannelKind::Voice => {
+                        has_voice = true;
+                        voice_channels = voice_channels.child(row);
+                    }
+                }
             }
         }
 
         let title = guild
-            .map(|guild| guild.name)
+            .as_ref()
+            .map(|guild| guild.name.clone())
             .unwrap_or_else(|| "FeatherDiscord".to_string());
+
+        let mut body = div()
+            .flex_1()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .pt(px(8.))
+            .child(widgets::section_label("ТЕКСТОВЫЕ КАНАЛЫ"))
+            .child(text_channels);
+
+        if has_voice {
+            body = body
+                .child(widgets::section_label("ГОЛОСОВЫЕ КАНАЛЫ"))
+                .child(voice_channels);
+        }
 
         div()
             .w(px(theme::SIDEBAR_WIDTH))
@@ -436,22 +483,30 @@ impl Root {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .px_3()
+                    .justify_between()
+                    .px_4()
+                    .bg(rgb(theme::SIDEBAR))
                     .border_b_1()
-                    .border_color(theme::divider())
+                    .border_color(rgb(theme::DIVIDER))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_sm()
+                            .text_base()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(theme::TEXT))
                             .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(theme::MUTED))
+                            .child("▾"),
                     ),
             )
-            .child(section_label("КАНАЛЫ"))
-            .child(channels)
+            .child(body)
+            .child(widgets::user_panel(&self.me))
             .into_any()
     }
 
@@ -462,6 +517,7 @@ impl Root {
             .map(|channel| channel.name.clone())
             .unwrap_or_else(|| "—".to_string());
         let subtitle = self.status.clone();
+        let member_count = self.members().len();
 
         let messages = self.messages.clone();
         let list_state = self.list_state.clone();
@@ -474,7 +530,7 @@ impl Root {
                 .justify_center()
                 .child(
                     div()
-                        .max_w(px(420.))
+                        .max_w(px(440.))
                         .text_sm()
                         .text_color(rgb(theme::MUTED))
                         .child(empty_hint(self.network.is_some(), channel.as_ref())),
@@ -494,25 +550,44 @@ impl Root {
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap_3()
+            .gap(px(8.))
             .px_4()
+            .bg(rgb(theme::CHAT))
             .border_b_1()
-            .border_color(theme::divider())
+            .border_color(rgb(theme::DIVIDER))
+            .child(
+                div()
+                    .text_lg()
+                    .text_color(rgb(theme::MUTED))
+                    .child("#"),
+            )
             .child(
                 div()
                     .text_base()
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(theme::TEXT))
-                    .child(format!("# {title}")),
+                    .child(title),
+            )
+            .child(
+                div()
+                    .w(px(1.))
+                    .h(px(16.))
+                    .bg(rgb(theme::ACTIVE)),
             )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_xs()
+                    .text_sm()
                     .text_color(rgb(theme::MUTED))
                     .child(subtitle),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(theme::MUTED))
+                    .child(format!("Участники · {member_count}")),
             );
 
         div()
@@ -528,6 +603,59 @@ impl Root {
             .into_any()
     }
 
+    /// Список участников строится из авторов ленты и себя: отдельного
+    /// запроса к Discord за участниками пока нет, а пустая колонка выглядит
+    /// хуже неточной.
+    fn members(&self) -> Vec<User> {
+        let mut users = vec![self.me.clone()];
+        for message in self.messages.iter() {
+            if users.len() >= 64 {
+                break;
+            }
+            if !users.iter().any(|user| user.id == message.author.id) {
+                users.push(message.author.clone());
+            }
+        }
+        users
+    }
+
+    fn render_members(&mut self) -> AnyElement {
+        let members = self.members();
+        let count = members.len();
+
+        let mut list = div().flex().flex_col().px(px(8.)).gap(px(2.));
+        for user in members {
+            list = list.child(widgets::member_row(&user));
+        }
+
+        div()
+            .w(px(theme::MEMBERS_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .bg(theme::members())
+            .child(
+                div()
+                    .h(px(theme::HEADER_HEIGHT))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .px_4()
+                    .border_b_1()
+                    .border_color(rgb(theme::DIVIDER))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(theme::MUTED))
+                            .child(format!("УЧАСТНИКИ — {count}")),
+                    ),
+            )
+            .child(div().flex_1().overflow_hidden().pt(px(8.)).child(list))
+            .into_any()
+    }
+
     fn render_composer(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let focus = self.composer_focus.clone();
         let text = self.composer.clone();
@@ -537,10 +665,14 @@ impl Root {
         } else {
             rgb(theme::TEXT)
         };
+        let channel_name = self
+            .current_channel()
+            .map(|channel| channel.name)
+            .unwrap_or_default();
 
         div()
             .px_4()
-            .pt_2()
+            .pt(px(8.))
             .pb_4()
             .flex_shrink_0()
             .child(
@@ -553,20 +685,33 @@ impl Root {
                     .on_key_down(cx.listener(Self::on_key_down))
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
+                    .gap(px(12.))
+                    .h(px(44.))
+                    .px_4()
                     .rounded_md()
                     .bg(theme::surface())
+                    .child(
+                        div()
+                            .size(px(24.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(rgb(theme::ACTIVE))
+                            .text_base()
+                            .text_color(rgb(theme::TEXT))
+                            .child("+"),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_sm()
+                            .text_base()
                             .text_color(color)
                             .child(if is_empty {
-                                "Написать в канал…".to_string()
+                                format!("Написать в #{channel_name}")
                             } else {
                                 text
                             }),
@@ -592,6 +737,7 @@ impl Render for Root {
             .child(self.render_rail(cx))
             .child(self.render_sidebar(cx))
             .child(self.render_chat(cx))
+            .child(self.render_members())
     }
 }
 
@@ -607,15 +753,15 @@ fn empty_hint(online: bool, channel: Option<&Channel>) -> String {
     }
 }
 
-fn section_label(text: &'static str) -> impl IntoElement {
+/// Обёртка для элемента рейла: одинаковая ширина и вертикальный отступ.
+fn rail_slot(content: impl IntoElement) -> AnyElement {
     div()
-        .px_3()
-        .pt_3()
-        .pb_1()
-        .text_xs()
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(theme::MUTED))
-        .child(text)
+        .w_full()
+        .flex()
+        .justify_center()
+        .py(px(4.))
+        .child(content)
+        .into_any()
 }
 
 fn unix_ms() -> i64 {

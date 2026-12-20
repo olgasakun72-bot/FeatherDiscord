@@ -4,8 +4,8 @@
 
 //! Точка входа FeatherDiscord.
 //!
-//! M0: окно с рейлом серверов, сайдбаром каналов, виртуальной лентой
-//! сообщений и рабочего композера — целиком на демо-данных, без сети.
+//! Раскладка как в Discord: рейл серверов, каналы, лента, участники и панель
+//! пользователя. Данные — из Discord, если есть токен бота, иначе демо.
 
 mod root;
 
@@ -17,7 +17,7 @@ use crate::root::Root;
 
 fn main() {
     application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
+        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
 
         cx.open_window(
             WindowOptions {
