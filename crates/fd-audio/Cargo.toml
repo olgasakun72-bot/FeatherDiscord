@@ -1,0 +1,12 @@
+[package]
+name = "fd-audio"
+description = "Аудио-конвейер FeatherDiscord: шумоподавление, VAD, ресемплинг"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# Порт RNNoise на Rust: та же модель, что используют Krisp-подобные решения,
+# но без C-зависимостей и без лишних мегабайт.
+nnnoiseless = "0.5"

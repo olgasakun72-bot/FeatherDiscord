@@ -1,9 +1,15 @@
+// В релизе это GUI-приложение: консольное окно Windows не нужно и выглядит как
+// ошибка сборки. В debug консоль остаётся, иначе не видно логов.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! Точка входа FeatherDiscord.
 //!
-//! M0: окно с рейлом серверов, сайдбаром каналов, виртуальной лентой
-//! сообщений и рабочего композера — целиком на демо-данных, без сети.
+//! Раскладка как в Discord: рейл серверов, каналы, лента, участники и панель
+//! пользователя. Данные — из Discord, если есть токен бота, иначе демо.
 
+mod devices;
 mod root;
+mod screens;
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use gpui::prelude::*;
@@ -13,7 +19,11 @@ use crate::root::Root;
 
 fn main() {
     application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1180.), px(760.)), cx);
+        // Шрифт интерфейса — часть «похоже на Discord»: системный DejaVu
+        // выдаёт самодельный клиент с первого экрана.
+        fd_ui::fonts::install(cx);
+
+        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
 
         cx.open_window(
             WindowOptions {

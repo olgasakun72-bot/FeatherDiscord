@@ -11,6 +11,9 @@ name = "featherdiscord"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = { workspace = true }
+cpal = { workspace = true }
+fd-discord = { workspace = true }
 fd-model = { workspace = true }
 fd-ui = { workspace = true }
 gpui = { workspace = true }

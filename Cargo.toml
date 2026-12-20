@@ -2,8 +2,11 @@
 resolver = "2"
 members = [
     "crates/fd-app",
+    "crates/fd-audio",
+    "crates/fd-discord",
     "crates/fd-gateway",
     "crates/fd-model",
+    "crates/fd-noise-monitor",
     "crates/fd-ui",
     "crates/fd-voice-probe",
 ]
@@ -15,13 +18,17 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/olgasakun72-bot/FeatherDiscord"
 
 [workspace.dependencies]
+fd-audio = { path = "crates/fd-audio" }
+fd-discord = { path = "crates/fd-discord" }
 fd-gateway = { path = "crates/fd-gateway" }
 fd-model = { path = "crates/fd-model" }
 fd-ui = { path = "crates/fd-ui" }
 
 anyhow = "1"
+# cpal — единственный слой, который знает про ALSA/WASAPI/CoreAudio.
+cpal = "0.18"
 futures-util = "0.3"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
 # rustls, а не native-tls: не нужен libssl ни на CI, ни у пользователя.
 tokio-tungstenite = { version = "0.30", default-features = false, features = [
     "connect",
@@ -34,6 +41,13 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = [
 gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["font-kit", "wayland", "x11"] }
 serde = { version = "1", features = ["derive"] }
+
+# REST Discord. rustls без OpenSSL: бинарь остаётся переносимым.
+reqwest = { version = "0.13", default-features = false, features = [
+    "json",
+    "http2",
+    "rustls",
+] }
 serde_json = "1"
 
 # Демо-сборка не должна быть неиграбельно медленной: зависимости оптимизируем,
