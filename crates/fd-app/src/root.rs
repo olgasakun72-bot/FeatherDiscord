@@ -42,6 +42,29 @@ enum Screen {
     Main,
 }
 
+/// Раздел настроек: слева навигация, справа содержимое — как в Discord.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsTab {
+    Account,
+    Voice,
+    Appearance,
+    Notifications,
+    Plugins,
+    About,
+}
+
+/// Личные настройки — сверху, настройки приложения — ниже.
+const USER_TABS: [(SettingsTab, &str); 4] = [
+    (SettingsTab::Account, "Аккаунт"),
+    (SettingsTab::Voice, "Голос и видео"),
+    (SettingsTab::Appearance, "Внешний вид"),
+    (SettingsTab::Notifications, "Уведомления"),
+];
+const APP_TABS: [(SettingsTab, &str); 2] = [
+    (SettingsTab::Plugins, "Плагины"),
+    (SettingsTab::About, "О программе"),
+];
+
 pub struct Root {
     guilds: Vec<Guild>,
     guild_ix: usize,
@@ -61,6 +84,7 @@ pub struct Root {
 
     // --- экраны вне чата
     screen: Screen,
+    settings_tab: SettingsTab,
     setup_step: u8,
     devices: Vec<String>,
     device_ix: usize,
@@ -119,6 +143,7 @@ impl Root {
             network,
             account,
             screen,
+            settings_tab: SettingsTab::Account,
             setup_step: 0,
             devices: devices::input_devices(),
             device_ix: 0,
@@ -1266,48 +1291,190 @@ impl Root {
     }
 
     fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let mut card = screens::card()
-            .child(screens::title("Настройки"))
-            .child(screens::label("АККАУНТ"))
-            .child(screens::body(&format!("{} · бот", self.me.name)))
-            .child(screens::body(&format!("токен: {}", self.account)));
+        let name = self.me.name.clone();
+        let account = self.account.clone();
+        let devices = self.devices.clone();
+        let device_ix = self.device_ix;
+        let status = self.status.clone();
+        let channel = self.current_channel().map(|channel| channel.name);
+        let tab = self.settings_tab;
 
-        if let Some(channel) = self.current_channel() {
-            card = card.child(screens::body(&format!(
-                "открыт канал: #{} ({})",
-                channel.name, self.status
-            )));
+        let mut nav = screens::nav_column().child(screens::nav_header("НАСТРОЙКИ ПОЛЬЗОВАТЕЛЯ"));
+        for (item, label) in USER_TABS {
+            nav = nav.child(nav_item(item, label, tab == item, cx));
+        }
+        nav = nav.child(screens::nav_header("ПРИЛОЖЕНИЕ"));
+        for (item, label) in APP_TABS {
+            nav = nav.child(nav_item(item, label, tab == item, cx));
         }
 
-        card = card.child(screens::label("МИКРОФОН"));
-        if self.devices.is_empty() {
-            card = card.child(screens::body("устройства ввода не найдены"));
-        } else {
-            for device in self.devices.iter() {
-                card = card.child(screens::body(device));
-            }
-        }
+        let title = match tab {
+            SettingsTab::Account => "Мой аккаунт",
+            SettingsTab::Voice => "Голос и видео",
+            SettingsTab::Appearance => "Внешний вид",
+            SettingsTab::Notifications => "Уведомления",
+            SettingsTab::Plugins => "Плагины",
+            SettingsTab::About => "О программе",
+        };
 
-        card.child(
-            screens::buttons()
+        let mut panel = screens::settings_panel().child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(div().flex_1().child(screens::title(title)))
                 .child(
-                    screens::ghost("Выйти из аккаунта")
-                        .id("settings-logout")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.logout(cx);
-                        })),
-                )
-                .child(div().flex_1())
-                .child(
-                    screens::primary("К чату")
+                    screens::ghost("К чату")
                         .id("settings-back")
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.screen = Screen::Main;
                             cx.notify();
                         })),
                 ),
-        )
-        .into_any()
+        );
+
+        match tab {
+            SettingsTab::Account => {
+                panel = panel
+                    .child(screens::body(&format!(
+                        "{name} — бот: его именем подписаны сообщения, и он видит только те серверы, куда его пригласили."
+                    )))
+                    .child(screens::setting_row("Имя", &name))
+                    .child(screens::setting_row("Вход", &account))
+                    .child(screens::setting_row("Токен", "файл на этом компьютере, права 600"))
+                    .child(screens::setting_row(
+                        "Канал",
+                        &channel.unwrap_or_else(|| "не выбран".to_string()),
+                    ))
+                    .child(screens::buttons()
+                        .child(
+                            screens::ghost("Сменить токен")
+                                .id("settings-token")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.token_draft.clear();
+                                    this.login_error = None;
+                                    this.editing = true;
+                                    this.screen = Screen::Login;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            screens::ghost("Выйти из аккаунта")
+                                .id("settings-logout")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.logout(cx);
+                                })),
+                        ))
+                    .child(screens::body(
+                        "Выход удаляет файл с токеном. Переменная окружения FD_TOKEN останется — её клиент не трогает.",
+                    ));
+            }
+            SettingsTab::Voice => {
+                panel = panel
+                    .child(screens::label("УСТРОЙСТВО ВВОДА"));
+
+                if devices.is_empty() {
+                    panel = panel.child(screens::error(
+                        "Устройства ввода не найдены: текст работает, голос — нет.",
+                    ));
+                } else {
+                    for (index, device) in devices.into_iter().enumerate() {
+                        let selected = index == device_ix;
+                        panel = panel.child(
+                            screens::setting_row(
+                                &device,
+                                if selected { "выбран" } else { "выбрать" },
+                            )
+                            .id(("settings-device", index))
+                            .cursor_pointer()
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _window, cx| {
+                                    this.device_ix = index;
+                                    cx.notify();
+                                },
+                            )),
+                        );
+                    }
+                }
+
+                panel = panel
+                    .child(screens::label("ОБРАБОТКА"))
+                    .child(screens::setting_row("Шумодав", "RNNoise, включён"))
+                    .child(screens::setting_row("Эхо", "подавление включено"))
+                    .child(screens::setting_row("Кодек", "Opus, 48 кГц"))
+                    .child(screens::body(
+                        "Голосовой транспорт — следующий этап: сейчас клиент умеет текст, а устройства уже видит. Как устроен план — docs/COMPARISON.md.",
+                    ));
+            }
+            SettingsTab::Appearance => {
+                panel = panel
+                    .child(screens::setting_row("Тема", "тёмная, как в Discord"))
+                    .child(screens::setting_row("Шрифт", "Inter 4.1"))
+                    .child(screens::setting_row("Плотность", "обычная"))
+                    .child(screens::setting_row("Масштаб интерфейса", "100 %"))
+                    .child(screens::body(
+                        "Светлая тема появится вместе с настройками темы: сейчас палитра — это константы в fd-ui, чтобы кадр не пересобирался.",
+                    ));
+            }
+            SettingsTab::Notifications => {
+                panel = panel
+                    .child(screens::setting_row("Уведомления о сообщениях", "выключены"))
+                    .child(screens::setting_row("Звук упоминаний", "выключен"))
+                    .child(screens::setting_row("Непрочитанные", "счётчик в канале"))
+                    .child(screens::body(
+                        "Уведомления требуют трея и системных тостов — это отдельный этап после голоса.",
+                    ));
+            }
+            SettingsTab::Plugins => {
+                panel = panel
+                    .child(screens::body(
+                        "Плагины — на WASM: загруженный модуль не может ни читать файлы, ни лезть в сеть, только рисовать и говорить с клиентом через маленькое API.",
+                    ))
+                    .child(screens::bullet("Свой плагин: один .wasm в папке plugins"))
+                    .child(screens::bullet("Ошибка плагина не роняет клиент — он просто выключается"))
+                    .child(screens::bullet("В комплекте: три демо-плагина из docs/PLAN.md"))
+                    .child(screens::body(
+                        "Статус: ещё не сделано. Сначала голос — так решено и записано в плане.",
+                    ));
+            }
+            SettingsTab::About => {
+                panel = panel
+                    .child(screens::setting_row(
+                        "FeatherDiscord",
+                        concat!("v", env!("CARGO_PKG_VERSION")),
+                    ))
+                    .child(screens::setting_row("Сборка", &status))
+                    .child(screens::setting_row("UI", "GPUI, GPU-отрисовка"))
+                    .child(screens::setting_row("Лицензия", "AGPL-3.0-or-later"))
+                    .child(screens::buttons()
+                        .child(
+                            screens::ghost("Исходники")
+                                .id("about-repo")
+                                .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
+                                    cx.open_url("https://github.com/olgasakun72-bot/FeatherDiscord");
+                                })),
+                        )
+                        .child(
+                            screens::ghost("Релизы")
+                                .id("about-releases")
+                                .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
+                                    cx.open_url(
+                                        "https://github.com/olgasakun72-bot/FeatherDiscord/releases",
+                                    );
+                                })),
+                        ));
+            }
+        }
+
+        div()
+            .size_full()
+            .flex()
+            .bg(theme::bg())
+            .child(nav)
+            .child(panel)
+            .into_any()
     }
 }
 
@@ -1328,6 +1495,17 @@ impl Render for Root {
             .text_color(rgb(theme::TEXT))
             .child(screen)
     }
+}
+
+/// Пункт навигации настроек: сам себя переключает, поэтому живёт вне `screens`.
+fn nav_item(tab: SettingsTab, label: &str, active: bool, cx: &mut Context<Root>) -> AnyElement {
+    screens::nav_item(label, active)
+        .id(("settings-tab", tab as usize))
+        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            this.settings_tab = tab;
+            cx.notify();
+        }))
+        .into_any()
 }
 
 /// Что показать вместо пустой ленты: подсказка по делу, а не «нет сообщений».
