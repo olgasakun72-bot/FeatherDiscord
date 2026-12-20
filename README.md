@@ -10,6 +10,7 @@ UI-стек, что у Discord Phoenix): GPU-отрисовка, без Chromium
 - Голос: щуп и план аудио-стека: [docs/VOICE.md](docs/VOICE.md)
 - V1: exe, шумодав и что уже проверено: [docs/V1.md](docs/V1.md)
 - Подключение своего Discord (бот и токен): [docs/ACCOUNT.md](docs/ACCOUNT.md)
+- Экраны приложения (сетап, вход, настройки): [docs/SCREENS.md](docs/SCREENS.md)
 
 ## Скачать
 
