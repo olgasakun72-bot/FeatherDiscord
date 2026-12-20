@@ -16,10 +16,6 @@ impl Lcg {
         let bits = (self.0 >> 40) as u32; // 24 бита
         (bits as f32 / 8_388_607.5) - 1.0
     }
-
-    pub fn next_in(&mut self, low: f32, high: f32) -> f32 {
-        low + (high - low) * (self.next_f32() + 1.0) * 0.5
-    }
 }
 
 /// Белый шум заданной амплитуды.
