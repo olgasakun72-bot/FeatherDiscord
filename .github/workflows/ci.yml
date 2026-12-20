@@ -62,16 +62,18 @@ jobs:
         if: ${{ failure() && runner.os == 'Linux' }}
         shell: bash
         run: |
-          if [ ! -f /tmp/test.log ]; then
-            echo "::error::/tmp/test.log не создан — тесты не запускались"
-            exit 0
-          fi
-          # Сначала самое важное: ошибки и итоги. Потом хвост — он может
-          # понадобиться, если ошибка выглядит нестандартно.
-          {
-            grep -E "^(error|failures:|test result:|thread '|---- )" -A 3 /tmp/test.log | head -n 22 || true
-            echo "— хвост —"
-            tail -n 18 /tmp/test.log
-          } | sed 's/%/%25/g; s/\r//g' | while IFS= read -r line; do
-              echo "::error::$line"
-            done
+          python3 - <<'PYEOF'
+          import re
+
+          try:
+              text = open('/tmp/test.log', encoding='utf-8', errors='replace').read()
+          except FileNotFoundError:
+              print('::error::лог тестов не создан')
+              raise SystemExit(0)
+
+          text = re.sub(r'\x1b\[[0-9;]*m', '', text)
+          flat = text.replace('%', '%25').replace('\n', ' ~ ')
+          errors = [line.strip() for line in flat.split(' ~ ') if 'error' in line.lower()]
+          print('::error::ОШИБКИ: ' + ' ~ '.join(errors[:10])[:1800])
+          print('::error::ХВОСТ: ' + flat[-1500:])
+          PYEOF
