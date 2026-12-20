@@ -340,10 +340,13 @@ pub fn message_row(message: &Message, grouped: bool) -> AnyElement {
         body = body.child(header);
     }
 
+    // 16 px текста при интерлиньяже 22 — как в Discord: без этого строки
+    // липнут друг к другу и лента выглядит плотнее, чем должна.
     body = body.child(
         div()
             .text_base()
-            .text_color(rgb(theme::TEXT))
+            .line_height(px(22.))
+            .text_color(rgb(theme::BODY))
             .whitespace_normal()
             .child(message.content.clone()),
     );

@@ -17,6 +17,10 @@ use crate::root::Root;
 
 fn main() {
     application().run(|cx: &mut App| {
+        // Шрифт интерфейса — часть «похоже на Discord»: системный DejaVu
+        // выдаёт самодельный клиент с первого экрана.
+        fd_ui::fonts::install(cx);
+
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
 
         cx.open_window(

@@ -21,6 +21,8 @@ pub const RAIL_ICON: u32 = 0x313338;
 
 // Текст
 pub const TEXT: u32 = 0xf2f3f5;
+/// Текст сообщений в Discord чуть темнее заголовков — так лента не «звенит».
+pub const BODY: u32 = 0xdbdee1;
 pub const MUTED: u32 = 0x949ba4;
 pub const ON_ACCENT: u32 = 0xffffff;
 
@@ -80,4 +82,8 @@ pub fn muted() -> Rgba {
 
 pub fn text() -> Rgba {
     rgb(TEXT)
+}
+
+pub fn body() -> Rgba {
+    rgb(BODY)
 }

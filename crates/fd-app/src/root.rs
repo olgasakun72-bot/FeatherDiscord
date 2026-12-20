@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use fd_discord::{Backend, Command, Event};
 use fd_model::{Channel, ChannelKind, Delivery, Guild, Id, Message, User, demo};
-use fd_ui::{theme, widgets};
+use fd_ui::{fonts, theme, widgets};
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, KeyDownEvent, ListAlignment, ListState, Window, div, list,
     prelude::*, px, rgb,
@@ -588,6 +588,19 @@ impl Root {
                     .text_sm()
                     .text_color(rgb(theme::MUTED))
                     .child(format!("Участники · {member_count}")),
+            )
+            .child(
+                div()
+                    .w(px(144.))
+                    .h(px(24.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .rounded_md()
+                    .bg(rgb(theme::RAIL))
+                    .text_xs()
+                    .text_color(rgb(theme::MUTED))
+                    .child("Поиск"),
             );
 
         div()
@@ -652,7 +665,15 @@ impl Root {
                             .child(format!("УЧАСТНИКИ — {count}")),
                     ),
             )
-            .child(div().flex_1().overflow_hidden().pt(px(8.)).child(list))
+            .child(
+                div()
+                    .flex_1()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .child(widgets::section_label(&format!("В СЕТИ — {count}")))
+                    .child(list),
+            )
             .into_any()
     }
 
@@ -732,6 +753,7 @@ impl Render for Root {
         div()
             .size_full()
             .flex()
+            .font_family(fonts::FAMILY)
             .bg(theme::bg())
             .text_color(rgb(theme::TEXT))
             .child(self.render_rail(cx))
