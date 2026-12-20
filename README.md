@@ -14,8 +14,9 @@ UI-стек, что у Discord Phoenix): GPU-отрисовка, без Chromium
 ## Скачать
 
 Готовые бинари (Windows `.exe`, macOS, Linux) —
-[v0.1.0](https://github.com/olgasakun72-bot/FeatherDiscord/releases/tag/v0.1.0):
-`featherdiscord` и `fd-noise-monitor`. Подробности — [docs/V1.md](docs/V1.md).
+[v0.5.0](https://github.com/olgasakun72-bot/FeatherDiscord/releases/tag/v0.5.0):
+`featherdiscord` (мастер первого запуска, вход, настройки, чат) и
+`fd-noise-monitor`. Подробности — [docs/V1.md](docs/V1.md).
 
 ## Быстрый старт
 

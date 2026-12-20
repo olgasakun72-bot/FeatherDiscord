@@ -80,9 +80,15 @@ jobs:
           files: dist/*
           generate_release_notes: true
           body: |
-            Первая сборка FeatherDiscord. Внутри два бинаря:
+            FeatherDiscord — два бинаря:
 
-            - `featherdiscord` / `featherdiscord.exe` — клиент (пока на демо-данных,
-              без логина и голоса: см. `docs/M0.md`);
+            - `featherdiscord` / `featherdiscord.exe` — клиент: мастер первого
+              запуска (знакомство → микрофон → готово), вход по токену бота,
+              экран «Аккаунт и токен», настройки по разделам и сам чат с
+              серверами, каналами, историей и живыми сообщениями;
             - `fd-noise-monitor` — шумодав RNNoise вживую: микрофон → наушники.
               Запустите с `--no-ns` и без него, чтобы услышать разницу.
+
+            Токен — только от **бота**: вход аккаунтом Discord (self-bot) банится.
+            Инструкция и экран в приложении ведут на
+            <https://discord.com/developers/applications>.
