@@ -70,6 +70,7 @@ impl Root {
             channel_ix: 0,
             list_state: ListState::new(0, ListAlignment::Bottom, px(600.)),
             messages: Rc::new(Vec::new()),
+            rows: Rc::new(Vec::new()),
             composer: String::new(),
             composer_focus: cx.focus_handle(),
             me: demo::me(),
